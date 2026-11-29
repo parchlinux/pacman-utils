@@ -24,13 +24,20 @@ static void add_source_item(source_file_item_t *items, int *count, int max_items
 
     /* Check if path already added */
     for (int i = 0; i < *count; i++) {
-        if (strcmp(items[i].path, path) == 0) {
+        if (items[i].path && strcmp(items[i].path, path) == 0) {
             return;
         }
     }
 
-    items[*count].label = strdup(label);
-    items[*count].path = strdup(path);
+    char *label_dup = strdup(label);
+    char *path_dup = strdup(path);
+    if (!label_dup || !path_dup) {
+        free(label_dup);
+        free(path_dup);
+        return;
+    }
+    items[*count].label = label_dup;
+    items[*count].path = path_dup;
     (*count)++;
 }
 

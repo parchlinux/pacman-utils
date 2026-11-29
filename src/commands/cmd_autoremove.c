@@ -83,6 +83,13 @@ int cmd_autoremove(int argc, char **argv) {
 
     /* Construct pacman -Rns call */
     char **cmd_args = malloc(sizeof(char *) * (count + 4));
+    if (!cmd_args) {
+        /* cmd_args allocation failed; pkg_names are the user's orphan list
+         * and freeing them here would leave the caller without feedback. */
+        for (size_t i = 0; i < count; i++) free(pkg_names[i]);
+        free(pkg_names);
+        return -1;
+    }
     cmd_args[0] = "pacman";
     cmd_args[1] = "-Rns";
     for (size_t i = 0; i < count; i++) {
