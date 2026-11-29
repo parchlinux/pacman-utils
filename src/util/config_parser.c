@@ -17,10 +17,25 @@ static char *trim_whitespace(char *str) {
     return str;
 }
 
+static void free_entries(pu_config_entry_t *entry) {
+    while (entry) {
+        pu_config_entry_t *next = entry->next;
+        free(entry->raw_line);
+        free(entry->key);
+        free(entry->value);
+        free(entry);
+        entry = next;
+    }
+}
+
 static pu_config_section_t *create_section(const char *name, bool is_commented) {
     pu_config_section_t *sec = calloc(1, sizeof(pu_config_section_t));
     if (!sec) return NULL;
     sec->name = strdup(name);
+    if (!sec->name) {
+        free(sec);
+        return NULL;
+    }
     sec->is_commented = is_commented;
     return sec;
 }
@@ -30,11 +45,17 @@ static pu_config_entry_t *create_entry(pu_entry_type_t type, const char *raw_lin
     pu_config_entry_t *entry = calloc(1, sizeof(pu_config_entry_t));
     if (!entry) return NULL;
     entry->type = type;
-    if (raw_line) entry->raw_line = strdup(raw_line);
-    if (key) entry->key = strdup(key);
-    if (value) entry->value = strdup(value);
+    if (raw_line && !(entry->raw_line = strdup(raw_line))) goto oom;
+    if (key && !(entry->key = strdup(key))) goto oom;
+    if (value && !(entry->value = strdup(value))) goto oom;
     entry->is_commented = is_commented;
     return entry;
+oom:
+    free(entry->raw_line);
+    free(entry->key);
+    free(entry->value);
+    free(entry);
+    return NULL;
 }
 
 pu_config_t *config_parse_file(const char *filepath) {
@@ -64,8 +85,11 @@ pu_config_t *config_parse_file(const char *filepath) {
 
         /* Check for blank line */
         if (*trimmed == '\0') {
+            /* No section yet: blank lines before the first header are noise. */
+            if (!current_sec) continue;
             pu_config_entry_t *e = create_entry(ENTRY_LINE_BLANK, "", NULL, NULL, false);
-            if (current_sec) {
+            if (!e) continue;
+            {
                 pu_config_entry_t *tail = current_sec->entries;
                 if (!tail) current_sec->entries = e;
                 else {
@@ -90,10 +114,16 @@ pu_config_t *config_parse_file(const char *filepath) {
                 *sec_end = '\0';
                 char *sec_name = sec_start + 1;
                 pu_config_section_t *new_sec = create_section(sec_name, commented_sec);
+                if (!new_sec) continue;
                 if (!cfg->sections) {
                     cfg->sections = new_sec;
-                } else {
+                } else if (last_sec) {
                     last_sec->next = new_sec;
+                } else {
+                    free(new_sec->name);
+                    free_entries(new_sec->entries);
+                    free(new_sec);
+                    continue;
                 }
                 last_sec = new_sec;
                 current_sec = new_sec;
@@ -104,6 +134,7 @@ pu_config_t *config_parse_file(const char *filepath) {
         /* If no section yet, create a default global section */
         if (!current_sec) {
             current_sec = create_section("global", false);
+            if (!current_sec) continue;
             cfg->sections = current_sec;
             last_sec = current_sec;
         }
@@ -120,6 +151,7 @@ pu_config_t *config_parse_file(const char *filepath) {
                 pu_config_entry_t *e = create_entry(ENTRY_LINE_KEYVALUE, line, tk, tv, true);
                 free(k);
                 free(v);
+                if (!e) continue;
 
                 pu_config_entry_t *tail = current_sec->entries;
                 if (!tail) current_sec->entries = e;
@@ -131,6 +163,7 @@ pu_config_t *config_parse_file(const char *filepath) {
             }
 
             pu_config_entry_t *e = create_entry(ENTRY_LINE_COMMENT, line, NULL, NULL, true);
+            if (!e) continue;
             pu_config_entry_t *tail = current_sec->entries;
             if (!tail) current_sec->entries = e;
             else {
@@ -151,6 +184,7 @@ pu_config_t *config_parse_file(const char *filepath) {
             pu_config_entry_t *e = create_entry(ENTRY_LINE_KEYVALUE, line, tk, tv, false);
             free(k);
             free(v);
+            if (!e) continue;
 
             pu_config_entry_t *tail = current_sec->entries;
             if (!tail) current_sec->entries = e;
@@ -161,6 +195,7 @@ pu_config_t *config_parse_file(const char *filepath) {
         } else {
             /* Option flag or other line */
             pu_config_entry_t *e = create_entry(ENTRY_LINE_RAW, line, trimmed, NULL, false);
+            if (!e) continue;
             pu_config_entry_t *tail = current_sec->entries;
             if (!tail) current_sec->entries = e;
             else {
@@ -172,17 +207,6 @@ pu_config_t *config_parse_file(const char *filepath) {
 
     fclose(fp);
     return cfg;
-}
-
-static void free_entries(pu_config_entry_t *entry) {
-    while (entry) {
-        pu_config_entry_t *next = entry->next;
-        free(entry->raw_line);
-        free(entry->key);
-        free(entry->value);
-        free(entry);
-        entry = next;
-    }
 }
 
 void config_free(pu_config_t *cfg) {
@@ -206,6 +230,7 @@ int config_write_file(const pu_config_t *cfg, const char *filepath) {
     if (!fp) return -1;
 
     for (pu_config_section_t *sec = cfg->sections; sec; sec = sec->next) {
+        if (!sec->name) continue;
         if (strcmp(sec->name, "global") != 0) {
             if (sec->is_commented) {
                 fprintf(fp, "#[%s]\n", sec->name);
@@ -399,6 +424,7 @@ bool config_add_ignore_pkg(pu_config_t *cfg, const char *pkgname) {
     if (!opts) {
         opts = config_add_section(cfg, "options");
     }
+    if (!opts) return false;
 
     /* Check if there's an existing IgnorePkg line */
     for (pu_config_entry_t *e = opts->entries; e; e = e->next) {

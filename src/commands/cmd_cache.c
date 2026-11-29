@@ -67,6 +67,10 @@ static int cache_clean(const char *cache_dir, int keep_versions, bool uninstalle
     size_t delete_count = 0;
     off_t reclaimable_bytes = 0;
     bool *to_delete = calloc(cache->count, sizeof(bool));
+    if (!to_delete) {
+        fprintf(stderr, "pacu: out of memory\n");
+        return -1;
+    }
 
     char *current_pkg = "";
     int current_version_count = 0;
